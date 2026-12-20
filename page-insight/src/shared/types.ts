@@ -278,6 +278,8 @@ export interface ChatMessage {
   images?: string[];
   trace?: ToolTrace[];
   pending?: boolean;
+  /** 请求失败后保留的原始输入，用于「重试」而不重复追加用户消息 */
+  retry?: { text: string; images?: string[] };
 }
 
 export const DEFAULT_SETTINGS: ModelSettings = {

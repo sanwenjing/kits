@@ -560,7 +560,7 @@
           }
         }, 1500);
       };
-      const downloadText = (filename, text, mime) => {
+      const downloadByAnchor = (filename, text, mime) => {
         try {
           const blob = new Blob([text], { type: mime });
           const url = URL.createObjectURL(blob);
@@ -584,6 +584,40 @@
         } catch {
           return false;
         }
+      };
+      const downloadText = (filename, text, mime) => {
+        return new Promise((resolve) => {
+          const requestId = "pi-dl-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+          let done = false;
+          let timer = 0;
+          const finish = (ok) => {
+            if (done) return;
+            done = true;
+            try {
+              window.removeEventListener("message", onMsg);
+            } catch {
+            }
+            clearTimeout(timer);
+            resolve(ok);
+          };
+          const onMsg = (ev) => {
+            if (ev.source !== window) return;
+            const d = ev.data;
+            if (!d || d.__pi !== "downloadResult" || d.requestId !== requestId) return;
+            if (d.ok) finish(true);
+            else finish(downloadByAnchor(filename, text, mime));
+          };
+          try {
+            window.addEventListener("message", onMsg);
+          } catch {
+          }
+          timer = setTimeout(() => finish(downloadByAnchor(filename, text, mime)), 2500);
+          try {
+            window.postMessage({ __pi: "downloadRequest", requestId, filename, text, mime }, "*");
+          } catch {
+            finish(downloadByAnchor(filename, text, mime));
+          }
+        });
       };
       const renderLegacy = (res) => {
         legacyUrls = [];
@@ -738,10 +772,13 @@
         copyText(text, () => flashLabel(copyBtn, "\u5DF2\u590D\u5236 \u2713", "\u590D\u5236\u5168\u90E8"));
       });
       exportBtn.addEventListener("click", () => {
-        if (!currentDramas.length) return;
-        const ok = downloadText(csvFileName(currentDramas), buildCsv(currentDramas), "text/csv;charset=utf-8");
-        if (ok) flashLabel(exportBtn, "\u5DF2\u5BFC\u51FA \u2713", "\u5BFC\u51FA CSV");
-        else flashLabel(exportBtn, "\u5BFC\u51FA\u5931\u8D25", "\u5BFC\u51FA CSV");
+        if (!currentDramas.length || exportBtn.disabled) return;
+        exportBtn.disabled = true;
+        exportBtn.textContent = "\u5BFC\u51FA\u4E2D\u2026";
+        void downloadText(csvFileName(currentDramas), buildCsv(currentDramas), "text/csv;charset=utf-8").then((ok) => {
+          exportBtn.disabled = false;
+          flashLabel(exportBtn, ok ? "\u5DF2\u5BFC\u51FA \u2713" : "\u5BFC\u51FA\u5931\u8D25", "\u5BFC\u51FA CSV");
+        });
       });
       return { ok: true, mounted: true, id, title, button: buttonLabel };
     })();
@@ -786,6 +823,74 @@
   var sp = chrome.sidePanel;
   var PANEL_KEY = "piPanelWin";
   var DIAG_KEY = "piDrawerDiag";
+  function sanitizeCsvName(name) {
+    let n = String(name || "page-insight.csv").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim();
+    if (!n) n = "page-insight.csv";
+    if (!/\.csv$/i.test(n)) n += ".csv";
+    if (n.length > 120) n = n.slice(0, 116) + ".csv";
+    return n;
+  }
+  function utf8ToBase64(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = "";
+    const chunk = 32768;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      const sub = bytes.subarray(i, i + chunk);
+      let s = "";
+      for (let j = 0; j < sub.length; j++) s += String.fromCharCode(sub[j]);
+      binary += s;
+    }
+    return btoa(binary);
+  }
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg) return;
+    if (msg.cmd === "piSwFetch") {
+      const url = String(msg.url || "");
+      if (!/^https?:\/\//i.test(url)) {
+        sendResponse({ ok: false, error: "\u65E0\u6548\u7684\u8BF7\u6C42\u5730\u5740" });
+        return;
+      }
+      const timeoutMs = Math.max(1e3, Number(msg.timeoutMs) || 24e4);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      const method = String(msg.method || "GET").toUpperCase();
+      const headers = msg.headers && typeof msg.headers === "object" ? msg.headers : {};
+      const body = typeof msg.body === "string" ? msg.body : void 0;
+      fetch(url, { method, headers, body, signal: ctrl.signal, credentials: "omit" }).then(async (resp) => {
+        const text = await resp.text();
+        sendResponse({ ok: true, status: resp.status, statusText: resp.statusText, text });
+      }).catch((e) => {
+        if (e && e.name === "AbortError") sendResponse({ ok: false, timeout: true, error: `\u8BF7\u6C42\u8D85\u65F6\uFF08${Math.round(timeoutMs / 1e3)} \u79D2\uFF09` });
+        else sendResponse({ ok: false, error: String(e && e.message || e) });
+      }).finally(() => clearTimeout(timer));
+      return true;
+    }
+    if (msg.cmd === "piDownloadCsv") {
+      const filename = sanitizeCsvName(msg.filename);
+      const text = String(msg.text == null ? "" : msg.text);
+      const dataUrl = "data:text/csv;charset=utf-8;base64," + utf8ToBase64(text);
+      const testApi = globalThis.__piTest;
+      if (testApi && testApi.captureDownloads) {
+        testApi.lastDownload = { filename, text, dataUrlPrefix: dataUrl.slice(0, 48) };
+        sendResponse({ ok: true, id: 0, test: true });
+        return;
+      }
+      const dl = chrome.downloads;
+      if (!dl || typeof dl.download !== "function") {
+        sendResponse({ ok: false, error: "downloads API \u4E0D\u53EF\u7528" });
+        return;
+      }
+      try {
+        Promise.resolve(dl.download({ url: dataUrl, filename, saveAs: false, conflictAction: "uniquify" })).then((id) => sendResponse({ ok: true, id })).catch((e) => {
+          const le = chrome.runtime.lastError;
+          sendResponse({ ok: false, error: String(e && e.message || le && le.message || e || "\u4E0B\u8F7D\u5931\u8D25") });
+        });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message || e) });
+      }
+      return true;
+    }
+  });
   async function clearDiag() {
     try {
       await chrome.storage.local.remove(DIAG_KEY);
@@ -945,6 +1050,8 @@
   });
   try {
     globalThis.__piTest = {
+      captureDownloads: false,
+      lastDownload: null,
       actionClickTab: async (tabId) => {
         const t = await chrome.tabs.get(tabId);
         return await onActionClick(t);

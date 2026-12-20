@@ -261,7 +261,7 @@ function ChatView() {
             )}
           </div>
         )}
-        {engine.messages.map((m) => (
+        {engine.messages.map((m, idx) => (
           <div class={`msg msg-${m.role}`} key={m.id}>
             <div class="bubble">
               {m.images && m.images.length > 0 && (
@@ -271,6 +271,12 @@ function ChatView() {
               )}
               {m.pending && !m.content && <span class="thinking">思考中<span class="dots">…</span></span>}
               {m.content && <div class="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />}
+              {m.role === 'error' && m.retry && idx === engine.messages.length - 1 && (
+                <div class="msg-retry-row">
+                  <button class="btn btn-primary btn-sm" disabled={engine.busy} onClick={() => void engine.retryMessage(m.id)}>重试</button>
+                  <span class="muted">模型服务恢复后点这里重发上一条</span>
+                </div>
+              )}
               {m.trace && m.trace.length > 0 && (
                 <details class="trace">
                   <summary>工具调用 {m.trace.length} 次（{m.trace.filter((t) => t.ok).length} 成功）</summary>
@@ -529,3 +535,31 @@ render(<App />, document.getElementById('app')!);
 
 // 调试/自动化测试入口（扩展页面自身可见，页面脚本访问不到）
 (window as any).__engine = engine;
+
+// 内嵌抽屉里的 CSV 导出：由扩展页面自己创建 blob + a[download]，
+// 不受站点全局点击拦截影响，文件名也不会被浏览器下载接口改名。
+if (window.parent && window.parent !== window) {
+  window.addEventListener('message', (ev: MessageEvent) => {
+    if (ev.source !== window.parent) return;
+    const d: any = ev.data;
+    if (!d || d.__pi !== 'extDownloadCsv' || typeof d.filename !== 'string' || typeof d.text !== 'string') return;
+    const requestId = String(d.requestId || '');
+    try {
+      const blob = new Blob([d.text], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = d.filename;
+      a.style.display = 'none';
+      (document.body || document.documentElement).appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try { a.remove(); } catch { /* ignore */ }
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      }, 2000);
+      try { window.parent.postMessage({ __pi: 'extDownloadCsvResult', requestId, ok: true }, '*'); } catch { /* ignore */ }
+    } catch (e: any) {
+      try { window.parent.postMessage({ __pi: 'extDownloadCsvResult', requestId, ok: false, error: String((e && e.message) || e) }, '*'); } catch { /* ignore */ }
+    }
+  });
+}

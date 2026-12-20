@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "分析当前页面的 HTML / CSS / JS 调用关系与变量值；模型只做编排，证据本地产出",
   "minimum_chrome_version": "114",
-  "permissions": ["sidePanel", "scripting", "storage", "debugger"],
+  "permissions": ["sidePanel", "scripting", "storage", "debugger", "downloads"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"

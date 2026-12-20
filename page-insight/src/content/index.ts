@@ -1,5 +1,5 @@
 // 内容脚本（隔离世界）：页面采集、元素信息、DOM/CSS 改动、元素选择器、页面内嵌抽屉
-import { toggleDrawer } from './drawer';
+import { toggleDrawer, getDrawerFrame } from './drawer';
 
 (() => {
   const g = globalThis as any;
@@ -330,5 +330,65 @@ import { toggleDrawer } from './drawer';
       sendResponse({ error: String(e?.message || e) });
     }
     return;
+  });
+
+  // 页面小工具运行在主世界（拿不到 chrome.*）：它用 postMessage 把 CSV 交给这里。
+  // 优先让内嵌抽屉里的扩展页面自己用 blob+a[download] 下载（文件名最准、不受站点点击拦截）；
+  // 抽屉还没创建时退回后台 chrome.downloads。
+  const downloadViaFrame = (frame: HTMLIFrameElement, filename: string, text: string, requestId: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (ok: boolean) => {
+        if (done) return;
+        done = true;
+        try { window.removeEventListener('message', onMsg); } catch { /* ignore */ }
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const onMsg = (ev: MessageEvent) => {
+        if (ev.source !== frame.contentWindow) return;
+        const r: any = ev.data;
+        if (!r || r.__pi !== 'extDownloadCsvResult' || r.requestId !== requestId) return;
+        finish(!!r.ok);
+      };
+      window.addEventListener('message', onMsg);
+      const timer = setTimeout(() => finish(false), 600);
+      try {
+        frame.contentWindow?.postMessage({ __pi: 'extDownloadCsv', requestId, filename, text }, '*');
+      } catch {
+        finish(false);
+      }
+    });
+  };
+
+  window.addEventListener('message', (ev: MessageEvent) => {
+    if (ev.source !== window) return;
+    const d: any = ev.data;
+    if (!d || d.__pi !== 'downloadRequest' || typeof d.filename !== 'string' || typeof d.text !== 'string') return;
+    const requestId = String(d.requestId || '');
+    const reply = (ok: boolean, error?: string) => {
+      try { window.postMessage({ __pi: 'downloadResult', requestId, ok, error: error || '' }, '*'); } catch { /* ignore */ }
+    };
+    const viaBackground = () => {
+      try {
+        chrome.runtime.sendMessage({ cmd: 'piDownloadCsv', filename: d.filename, text: d.text }, (resp: any) => {
+          const le = chrome.runtime.lastError;
+          if (le) { reply(false, String(le.message || le)); return; }
+          if (resp && resp.ok) reply(true);
+          else reply(false, String((resp && resp.error) || '后台下载失败'));
+        });
+      } catch (e: any) {
+        reply(false, String((e && e.message) || e));
+      }
+    };
+    const frame = getDrawerFrame();
+    if (frame) {
+      void downloadViaFrame(frame, d.filename, d.text, requestId).then((ok) => {
+        if (ok) reply(true);
+        else viaBackground();
+      });
+    } else {
+      viaBackground();
+    }
   });
 })();

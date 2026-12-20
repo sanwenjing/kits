@@ -107,7 +107,9 @@ export async function runAgentTurn(engine: PageEngine, userText: string, images?
   engine.busy = true;
   engine.emit();
   const history = engine.apiHistory;
+  const histStart = history.length;
   const imgs = (images || []).filter((s) => typeof s === 'string' && s.length > 0);
+  const retryPayload = { text: userText, ...(imgs.length ? { images: imgs } : {}) };
   let userContent: any = userText;
   if (imgs.length) {
     if (engine.settings.supportsVision !== false) {
@@ -126,9 +128,13 @@ export async function runAgentTurn(engine: PageEngine, userText: string, images?
       const tools = buildToolSchemas(engine.runtime.attached);
       const res = await chatCompletion(engine.settings, [{ role: 'system', content: buildSystemPrompt(engine) }, ...history], tools);
       if (!res.ok) {
+        // 失败的一轮不留在 API 历史里，避免后续请求带着“只有用户消息”的残缺上下文
+        history.length = histStart;
         placeholder.pending = false;
         placeholder.role = 'error';
-        placeholder.content = '模型调用失败：' + res.error + '\n\n（请点右上角“设置”确认接口地址、模型名，以及本地模型服务是否已启动）';
+        const retried = res.attempts && res.attempts > 1 ? `已自动重试 ${res.attempts - 1} 次仍失败。` : '';
+        placeholder.content = '模型调用失败：' + res.error + '\n\n（' + retried + '请点右上角“设置”确认接口地址、模型名，以及本地模型服务是否已启动；服务恢复后点下方「重试」即可）';
+        placeholder.retry = retryPayload;
         break;
       }
       const msg = res.message;
@@ -187,9 +193,11 @@ export async function runAgentTurn(engine: PageEngine, userText: string, images?
       if (!placeholder.content) placeholder.content = `（已达到最大工具调用步数 ${MAX_STEPS}，先停在这里。可以把问题拆小一点再问）`;
     }
   } catch (e: any) {
+    history.length = histStart;
     placeholder.pending = false;
     placeholder.role = 'error';
-    placeholder.content = 'Agent 运行出错：' + String(e?.message || e);
+    placeholder.content = 'Agent 运行出错：' + String(e?.message || e) + '\n\n（可点下方「重试」重发这条）';
+    placeholder.retry = retryPayload;
   } finally {
     engine.busy = false;
     engine.trimHistory();

@@ -267,3 +267,13 @@ export function closeDrawer(): DrawerToggleResult {
     return { ok: false, error: String((e && e.message) || e) };
   }
 }
+
+/** 内嵌抽屉的 sidepanel iframe（收起后仍保留，用于让扩展页面代发 CSV 下载） */
+export function getDrawerFrame(): HTMLIFrameElement | null {
+  try {
+    const st: DrawerState | undefined = (globalThis as any).__piDrawerState;
+    return st && st.iframe && st.iframe.isConnected ? st.iframe : null;
+  } catch {
+    return null;
+  }
+}

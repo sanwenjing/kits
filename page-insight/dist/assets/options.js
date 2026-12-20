@@ -399,6 +399,59 @@
   }
 
   // src/agent/model.ts
+  function canBridgeFetch() {
+    try {
+      const c3 = globalThis.chrome;
+      return !!(c3 && c3.runtime && c3.runtime.id && typeof c3.runtime.sendMessage === "function");
+    } catch {
+      return false;
+    }
+  }
+  function bridgeFetch(url, method, headers, body, timeoutMs) {
+    return new Promise((resolve) => {
+      let settled = false;
+      let guard;
+      const finish = (v3) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(guard);
+        resolve(v3);
+      };
+      guard = setTimeout(() => finish({ ok: false, timeout: true, error: `\u8BF7\u6C42\u8D85\u65F6\uFF08${Math.round(timeoutMs / 1e3)} \u79D2\uFF09` }), timeoutMs + 2e3);
+      try {
+        const c3 = globalThis.chrome;
+        c3.runtime.sendMessage({ cmd: "piSwFetch", url, method, headers, body, timeoutMs }, (resp) => {
+          const le = c3.runtime.lastError;
+          if (le) finish({ ok: false, error: String(le.message || le) });
+          else if (!resp) finish({ ok: false, error: "\u540E\u53F0\u6CA1\u6709\u54CD\u5E94" });
+          else finish(resp);
+        });
+      } catch (e3) {
+        finish({ ok: false, error: String(e3 && e3.message || e3) });
+      }
+    });
+  }
+  async function transportFetch(url, opts, timeoutMs) {
+    if (canBridgeFetch()) {
+      const r3 = await bridgeFetch(url, opts.method, opts.headers, opts.body, timeoutMs);
+      if (r3 && r3.timeout) {
+        const err = new Error(String(r3.error || "\u8BF7\u6C42\u8D85\u65F6"));
+        err.name = "AbortError";
+        throw err;
+      }
+      if (!r3 || !r3.ok) throw new Error(String(r3 && r3.error || "Failed to fetch"));
+      return { status: Number(r3.status) || 0, text: String(r3.text == null ? "" : r3.text) };
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, { method: opts.method, headers: opts.headers, body: opts.body, signal: ctrl.signal });
+      const text = await resp.text();
+      return { status: resp.status, text };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   function normalizeBase(baseUrl) {
     let b2 = String(baseUrl || "").trim();
     if (!b2) return "";
@@ -408,17 +461,14 @@
   async function listModels(settings) {
     const base = normalizeBase(settings.baseUrl);
     if (!base) return { ok: false, error: "\u672A\u586B\u5199\u63A5\u53E3\u5730\u5740" };
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15e3);
     try {
       const headers = {};
       if (settings.apiKey) headers.Authorization = `Bearer ${settings.apiKey}`;
-      const resp = await fetch(base + "/models", { headers, signal: ctrl.signal });
-      const text = await resp.text();
-      if (!resp.ok) return { ok: false, error: `HTTP ${resp.status}\uFF1A${text.slice(0, 300)}` };
+      const r3 = await transportFetch(base + "/models", { method: "GET", headers }, 15e3);
+      if (r3.status < 200 || r3.status >= 300) return { ok: false, error: `HTTP ${r3.status}\uFF1A${r3.text.slice(0, 300)}` };
       let data;
       try {
-        data = JSON.parse(text);
+        data = JSON.parse(r3.text);
       } catch {
         return { ok: false, error: "\u8FD4\u56DE\u4E0D\u662F JSON" };
       }
@@ -426,9 +476,7 @@
       const models = arr.map((m3) => m3?.id || m3?.name || m3?.model).filter(Boolean);
       return { ok: true, models: Array.from(new Set(models)) };
     } catch (e3) {
-      return { ok: false, error: e3?.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : String(e3?.message || e3) };
-    } finally {
-      clearTimeout(timer);
+      return { ok: false, error: e3?.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : String(e3 && e3.message || e3) };
     }
   }
 

@@ -108,6 +108,7 @@ button, select, textarea { font: inherit; }
 }
 .msg-assistant .bubble { padding: 0 2px; max-width: 100%; flex: 1; font-size: 13.5px; line-height: 1.7; }
 .msg-error .bubble { background: #fff2f0; border: 1px solid #ffd6d1; color: var(--danger); border-radius: 12px; padding: 9px 12px; font-size: 12.5px; white-space: pre-wrap; }
+.msg-error .msg-retry-row { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #ffd6d1; display: flex; align-items: center; gap: 8px; white-space: normal; }
 .msg-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .msg-imgs img { max-width: 130px; max-height: 130px; border-radius: 10px; display: block; border: 1px solid rgba(255, 255, 255, .5); }
 .msg-assistant .msg-imgs img { border-color: var(--border); }

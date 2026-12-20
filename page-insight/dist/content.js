@@ -244,6 +244,14 @@
       return { ok: false, error: String(e && e.message || e) };
     }
   }
+  function getDrawerFrame() {
+    try {
+      const st = globalThis.__piDrawerState;
+      return st && st.iframe && st.iframe.isConnected ? st.iframe : null;
+    } catch {
+      return null;
+    }
+  }
 
   // src/content/index.ts
   (() => {
@@ -592,6 +600,70 @@
         sendResponse({ error: String(e?.message || e) });
       }
       return;
+    });
+    const downloadViaFrame = (frame, filename, text, requestId) => {
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = (ok) => {
+          if (done) return;
+          done = true;
+          try {
+            window.removeEventListener("message", onMsg);
+          } catch {
+          }
+          clearTimeout(timer);
+          resolve(ok);
+        };
+        const onMsg = (ev) => {
+          if (ev.source !== frame.contentWindow) return;
+          const r = ev.data;
+          if (!r || r.__pi !== "extDownloadCsvResult" || r.requestId !== requestId) return;
+          finish(!!r.ok);
+        };
+        window.addEventListener("message", onMsg);
+        const timer = setTimeout(() => finish(false), 600);
+        try {
+          frame.contentWindow?.postMessage({ __pi: "extDownloadCsv", requestId, filename, text }, "*");
+        } catch {
+          finish(false);
+        }
+      });
+    };
+    window.addEventListener("message", (ev) => {
+      if (ev.source !== window) return;
+      const d = ev.data;
+      if (!d || d.__pi !== "downloadRequest" || typeof d.filename !== "string" || typeof d.text !== "string") return;
+      const requestId = String(d.requestId || "");
+      const reply = (ok, error) => {
+        try {
+          window.postMessage({ __pi: "downloadResult", requestId, ok, error: error || "" }, "*");
+        } catch {
+        }
+      };
+      const viaBackground = () => {
+        try {
+          chrome.runtime.sendMessage({ cmd: "piDownloadCsv", filename: d.filename, text: d.text }, (resp) => {
+            const le = chrome.runtime.lastError;
+            if (le) {
+              reply(false, String(le.message || le));
+              return;
+            }
+            if (resp && resp.ok) reply(true);
+            else reply(false, String(resp && resp.error || "\u540E\u53F0\u4E0B\u8F7D\u5931\u8D25"));
+          });
+        } catch (e) {
+          reply(false, String(e && e.message || e));
+        }
+      };
+      const frame = getDrawerFrame();
+      if (frame) {
+        void downloadViaFrame(frame, d.filename, d.text, requestId).then((ok) => {
+          if (ok) reply(true);
+          else viaBackground();
+        });
+      } else {
+        viaBackground();
+      }
     });
   })();
 })();

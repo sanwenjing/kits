@@ -130,6 +130,12 @@ const mockModel = http.createServer((req, res) => {
 });
 await new Promise((r) => mockModel.listen(MODEL_PORT, '127.0.0.1', r));
 
+// 预留一个随后关闭的端口，用于模拟模型服务未启动（Failed to fetch）
+const deadModelServer = http.createServer();
+await new Promise((r) => deadModelServer.listen(0, '127.0.0.1', r));
+const DEAD_MODEL_PORT = deadModelServer.address().port;
+await new Promise((r) => deadModelServer.close(() => r()));
+
 async function shot(cdp, name, timeoutMs = 20000) {
   try {
     fs.mkdirSync(artifacts, { recursive: true });
@@ -451,8 +457,8 @@ try {
     check('结果面板状态行：完成：2 部剧 · 3 条线路 · 5 集',
       !!panelDone && /^完成：2 部剧 · 3 条线路 · 5 集 · /.test(panelDone.text), panelDone ? panelDone.text : '');
 
-    // 复制 / 导出 CSV：在页面里桩住剪贴板与下载，验证真实输出文本
-    await crawlPage.eval(`(function(){ window.__piCopied = []; var fakeClip = { writeText: function(t){ window.__piCopied.push(t); return Promise.resolve(); } }; try { Object.defineProperty(navigator.clipboard, 'writeText', { value: fakeClip.writeText, configurable: true }); } catch (e) { try { Object.defineProperty(Navigator.prototype, 'clipboard', { get: function(){ return fakeClip; }, configurable: true }); } catch (e2) { window.__piClipErr = String(e2); } } window.__piBlob = null; window.__piDl = null; URL.createObjectURL = function(b){ window.__piBlob = b; return 'blob:pi-test'; }; HTMLAnchorElement.prototype.click = function(){ window.__piDl = { name: this.download, href: this.href }; }; return 'stubbed'; })()`);
+    // 复制 / 导出 CSV：在页面里桩住剪贴板；导出走 页面 → 内容脚本 → 后台 downloads 桥接，用 __piTest 捕获参数验证真实输出文本
+    await crawlPage.eval(`(function(){ window.__piCopied = []; var fakeClip = { writeText: function(t){ window.__piCopied.push(t); return Promise.resolve(); } }; try { Object.defineProperty(navigator.clipboard, 'writeText', { value: fakeClip.writeText, configurable: true }); } catch (e) { try { Object.defineProperty(Navigator.prototype, 'clipboard', { get: function(){ return fakeClip; }, configurable: true }); } catch (e2) { window.__piClipErr = String(e2); } } return 'stubbed'; })()`);
     const interceptErr = await crawlPage.eval('window.__piClipErr || ""');
     // 1) 点某一集 → 只复制这一集的地址
     await crawlPage.eval(`document.querySelector('[data-pi-script]').shadowRoot.querySelector('.pi-ep[data-url="https://cdn.example.com/a1/index.m3u8"]').click(); 'ok'`);
@@ -483,10 +489,14 @@ try {
       '    第01集  https://cdn.example.com/b1/index.m3u8',
     ].join('\n');
     check('「复制全部」→ 带片名/线路/集名的缩进树文本', copied3.length === 3 && copied3[2] === wantTree, JSON.stringify(copied3[2] || '').slice(0, 500));
-    // 4) 点「导出 CSV」→ 下载文件名 + 带 BOM 的缩进层级 CSV
+    // 4) 点「导出 CSV」→ 经内容脚本 + 后台 downloads 下载：文件名 + 带 BOM 的缩进层级 CSV
+    await sw.eval(`(function(){ __piTest.captureDownloads = true; __piTest.lastDownload = null; return 'ok'; })()`);
     await crawlPage.eval(`document.querySelector('[data-pi-script]').shadowRoot.querySelector('.pi-export').click(); 'ok'`);
-    await sleep(200);
-    const dl = await crawlPage.evalJson(`(async function(){ if (!window.__piBlob) return JSON.stringify({ name: window.__piDl ? window.__piDl.name : '', href: window.__piDl ? window.__piDl.href : '', bom: [], csv: '' }); var u8 = new Uint8Array(await window.__piBlob.arrayBuffer()); var csv = new TextDecoder('utf-8', { ignoreBOM: true }).decode(u8); return JSON.stringify({ name: window.__piDl ? window.__piDl.name : '', href: window.__piDl ? window.__piDl.href : '', bom: [u8[0], u8[1], u8[2]], csv: csv }); })()`);
+    const dlRaw = await waitFor(async () => {
+      const v = await sw.evalJson(`(function(){ return __piTest.lastDownload ? JSON.stringify(__piTest.lastDownload) : null; })()`);
+      return v && v.filename ? v : null;
+    }, 4000, 150);
+    const dl = dlRaw || { filename: '', text: '', dataUrlPrefix: '' };
     const F = '\u3000\u3000';
     const wantCsv = '\uFEFF' + [
       '目录,地址',
@@ -502,9 +512,11 @@ try {
       `${F}${F}第01集,https://cdn.example.com/b1/index.m3u8`,
       '',
     ].join('\r\n');
-    check('「导出 CSV」→ 文件名 M3U8-首片名等2部-日期.csv，内容为带 BOM 的两列缩进层级 CSV',
-      /^M3U8-示例剧集A等2部-\d{8}\.csv$/.test(dl.name) && dl.href === 'blob:pi-test' && JSON.stringify(dl.bom) === JSON.stringify([239, 187, 191]) && dl.csv === wantCsv,
-      JSON.stringify({ name: dl.name, href: dl.href, bom: dl.bom, head: String(dl.csv || '').slice(0, 160) }));
+    const codes = dl.text ? [dl.text.charCodeAt(0)] : [];
+    check('「导出 CSV」→ 经后台下载，文件名 M3U8-首片名等2部-日期.csv，内容为带 BOM 的两列缩进层级 CSV',
+      /^M3U8-示例剧集A等2部-\d{8}\.csv$/.test(dl.filename) && String(dl.dataUrlPrefix || '').startsWith('data:text/csv;charset=utf-8;base64,') && codes[0] === 0xFEFF && dl.text === wantCsv,
+      JSON.stringify({ name: dl.filename, dataUrlPrefix: dl.dataUrlPrefix, bom: codes, head: String(dl.text || '').slice(0, 160) }));
+    await sw.eval(`(function(){ __piTest.captureDownloads = false; return 'ok'; })()`);
     await crawlPage.eval(`(function(){ var sr = document.querySelector('[data-pi-script]').shadowRoot; sr.querySelectorAll('details').forEach(function(d){ d.open = true; }); return 'opened'; })()`);
     await shot(crawlPage, 'script-panel.png');
 
@@ -636,6 +648,49 @@ try {
   modelCalls.length = 0;
   await sp.eval(`(async()=>{ await window.__engine.selectModel('plain'); await window.__engine.send('再看这张', [${JSON.stringify(IMG1)}]); await window.__engine.selectModel('mock'); return 'ok'; })()`, { timeout: 45000 });
   check('不支持图片的模型：不发送 image_url，消息里说明图片未发送', modelCalls.length >= 1 && modelCalls[0].hasImage === false && modelCalls[0].userText.includes('图片没有发给模型') && modelCalls[0].auth === 'Bearer sk-plain', JSON.stringify(modelCalls[0]).slice(0, 300));
+
+  // 9d) 模型调用失败：自动重试、失败不污染 apiHistory、错误卡片可手动重试恢复
+  const failChat = await sp.evalJson(`(async()=>{ try {
+    const e = window.__engine;
+    const beforeApi = e.apiHistory.length;
+    await e.saveSettings({ baseUrl: 'http://127.0.0.1:${DEAD_MODEL_PORT}/v1' });
+    await e.send('测试失败后恢复');
+    const msgs = e.messages || [];
+    const err = msgs[msgs.length - 1];
+    const btn = document.querySelector('.msg-error .msg-retry-row button');
+    return JSON.stringify({
+      beforeApi, afterApi: e.apiHistory.length, lastRole: err && err.role, hasRetry: !!(err && err.retry),
+      content: err && err.content, hasBtn: !!btn, roles: msgs.map((m) => m.role),
+      userCount: msgs.filter((m) => m.role === 'user').length, busy: e.busy,
+    });
+  } catch (err) { return JSON.stringify({ error: String(err && err.stack || err) }); } })()`, { timeout: 30000 });
+  check('模型调用失败：自动重试后显示错误、回滚 apiHistory、错误卡片带「重试」按钮',
+    !!failChat && failChat.lastRole === 'error' && failChat.hasRetry === true && failChat.afterApi === failChat.beforeApi
+      && failChat.hasBtn === true && /模型调用失败/.test(failChat.content || '') && /连接不上模型服务/.test(failChat.content || '')
+      && /已自动重试 3 次/.test(failChat.content || '') && failChat.busy === false,
+    JSON.stringify(failChat).slice(0, 600));
+  modelCalls.length = 0;
+  const retryChat = await sp.evalJson(`(async()=>{ try {
+    const e = window.__engine;
+    await e.saveSettings({ baseUrl: 'http://127.0.0.1:${MODEL_PORT}/v1' });
+    const btn = document.querySelector('.msg-error .msg-retry-row button');
+    if (!btn) return JSON.stringify({ error: 'no retry button' });
+    btn.click();
+    const t0 = Date.now();
+    while (e.busy && Date.now() - t0 < 8000) await new Promise((r) => setTimeout(r, 100));
+    const msgs = e.messages || [];
+    const last = msgs[msgs.length - 1];
+    return JSON.stringify({
+      roles: msgs.map((m) => m.role), lastRole: last && last.role, lastContent: last && last.content,
+      userCount: msgs.filter((m) => m.role === 'user').length, errCount: msgs.filter((m) => m.role === 'error').length,
+      apiLen: e.apiHistory.length, busy: e.busy,
+    });
+  } catch (err) { return JSON.stringify({ error: String(err && err.stack || err) }); } })()`, { timeout: 20000 });
+  check('失败后点「重试」：错误气泡被正常回答替换，不重复追加用户消息，历史恢复正常',
+    !!retryChat && retryChat.lastRole === 'assistant' && String(retryChat.lastContent || '').includes('window.__APP__.auth.token')
+      && retryChat.errCount === 0 && retryChat.userCount === (failChat && failChat.userCount)
+      && retryChat.busy === false && modelCalls.length >= 1,
+    JSON.stringify({ retryChat, calls: modelCalls.length }).slice(0, 600));
 
   // 10) 界面截图
   await sleep(300);

@@ -1610,7 +1610,7 @@
           }
         }, 1500);
       };
-      const downloadText = (filename, text, mime) => {
+      const downloadByAnchor = (filename, text, mime) => {
         try {
           const blob = new Blob([text], { type: mime });
           const url = URL.createObjectURL(blob);
@@ -1634,6 +1634,40 @@
         } catch {
           return false;
         }
+      };
+      const downloadText = (filename, text, mime) => {
+        return new Promise((resolve) => {
+          const requestId = "pi-dl-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+          let done = false;
+          let timer = 0;
+          const finish = (ok) => {
+            if (done) return;
+            done = true;
+            try {
+              window.removeEventListener("message", onMsg);
+            } catch {
+            }
+            clearTimeout(timer);
+            resolve(ok);
+          };
+          const onMsg = (ev) => {
+            if (ev.source !== window) return;
+            const d3 = ev.data;
+            if (!d3 || d3.__pi !== "downloadResult" || d3.requestId !== requestId) return;
+            if (d3.ok) finish(true);
+            else finish(downloadByAnchor(filename, text, mime));
+          };
+          try {
+            window.addEventListener("message", onMsg);
+          } catch {
+          }
+          timer = setTimeout(() => finish(downloadByAnchor(filename, text, mime)), 2500);
+          try {
+            window.postMessage({ __pi: "downloadRequest", requestId, filename, text, mime }, "*");
+          } catch {
+            finish(downloadByAnchor(filename, text, mime));
+          }
+        });
       };
       const renderLegacy = (res) => {
         legacyUrls = [];
@@ -1788,10 +1822,13 @@
         copyText(text, () => flashLabel(copyBtn, "\u5DF2\u590D\u5236 \u2713", "\u590D\u5236\u5168\u90E8"));
       });
       exportBtn.addEventListener("click", () => {
-        if (!currentDramas.length) return;
-        const ok = downloadText(csvFileName(currentDramas), buildCsv(currentDramas), "text/csv;charset=utf-8");
-        if (ok) flashLabel(exportBtn, "\u5DF2\u5BFC\u51FA \u2713", "\u5BFC\u51FA CSV");
-        else flashLabel(exportBtn, "\u5BFC\u51FA\u5931\u8D25", "\u5BFC\u51FA CSV");
+        if (!currentDramas.length || exportBtn.disabled) return;
+        exportBtn.disabled = true;
+        exportBtn.textContent = "\u5BFC\u51FA\u4E2D\u2026";
+        void downloadText(csvFileName(currentDramas), buildCsv(currentDramas), "text/csv;charset=utf-8").then((ok) => {
+          exportBtn.disabled = false;
+          flashLabel(exportBtn, ok ? "\u5DF2\u5BFC\u51FA \u2713" : "\u5BFC\u51FA\u5931\u8D25", "\u5BFC\u51FA CSV");
+        });
       });
       return { ok: true, mounted: true, id, title, button: buttonLabel };
     })();
@@ -2361,69 +2398,141 @@
   };
 
   // src/agent/model.ts
+  var DEFAULT_RETRY_DELAYS = [350, 800, 1600];
+  var sleep2 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  function isRetryableStatus(status) {
+    return status === 408 || status === 429 || status >= 500;
+  }
+  function isTransientFetchError(msg) {
+    return /Failed to fetch|NetworkError|Load failed|fetch failed|ECONNREFUSED|ECONNRESET|network error|socket hang up|Could not establish connection|message port closed|后台没有响应|Receiving end does not exist/i.test(msg);
+  }
+  function canBridgeFetch() {
+    try {
+      const c3 = globalThis.chrome;
+      return !!(c3 && c3.runtime && c3.runtime.id && typeof c3.runtime.sendMessage === "function");
+    } catch {
+      return false;
+    }
+  }
+  function bridgeFetch(url, method, headers, body, timeoutMs) {
+    return new Promise((resolve) => {
+      let settled = false;
+      let guard;
+      const finish = (v3) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(guard);
+        resolve(v3);
+      };
+      guard = setTimeout(() => finish({ ok: false, timeout: true, error: `\u8BF7\u6C42\u8D85\u65F6\uFF08${Math.round(timeoutMs / 1e3)} \u79D2\uFF09` }), timeoutMs + 2e3);
+      try {
+        const c3 = globalThis.chrome;
+        c3.runtime.sendMessage({ cmd: "piSwFetch", url, method, headers, body, timeoutMs }, (resp) => {
+          const le = c3.runtime.lastError;
+          if (le) finish({ ok: false, error: String(le.message || le) });
+          else if (!resp) finish({ ok: false, error: "\u540E\u53F0\u6CA1\u6709\u54CD\u5E94" });
+          else finish(resp);
+        });
+      } catch (e3) {
+        finish({ ok: false, error: String(e3 && e3.message || e3) });
+      }
+    });
+  }
+  async function transportFetch(url, opts, timeoutMs) {
+    if (canBridgeFetch()) {
+      const r3 = await bridgeFetch(url, opts.method, opts.headers, opts.body, timeoutMs);
+      if (r3 && r3.timeout) {
+        const err = new Error(String(r3.error || "\u8BF7\u6C42\u8D85\u65F6"));
+        err.name = "AbortError";
+        throw err;
+      }
+      if (!r3 || !r3.ok) throw new Error(String(r3 && r3.error || "Failed to fetch"));
+      return { status: Number(r3.status) || 0, text: String(r3.text == null ? "" : r3.text) };
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, { method: opts.method, headers: opts.headers, body: opts.body, signal: ctrl.signal });
+      const text = await resp.text();
+      return { status: resp.status, text };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   function normalizeBase(baseUrl) {
     let b2 = String(baseUrl || "").trim();
     if (!b2) return "";
     b2 = b2.replace(/\/+$/, "");
     return b2;
   }
-  async function chatCompletion(settings, messages, tools, timeoutMs = 24e4) {
+  async function chatCompletion(settings, messages, tools, timeoutMs = 24e4, retryDelays = DEFAULT_RETRY_DELAYS) {
     const base = normalizeBase(settings.baseUrl);
-    if (!base) return { ok: false, error: "\u672A\u914D\u7F6E\u6A21\u578B\u63A5\u53E3\u5730\u5740\uFF08\u8BBE\u7F6E\u9875\u586B\u5199\uFF0C\u5982 http://localhost:11434/v1\uFF09" };
-    if (!settings.model) return { ok: false, error: "\u672A\u914D\u7F6E\u6A21\u578B\u540D\u79F0\uFF08\u8BBE\u7F6E\u9875\u53EF\u201C\u5237\u65B0\u6A21\u578B\u5217\u8868\u201D\u540E\u9009\u62E9\uFF09" };
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-      const body = {
-        model: settings.model,
-        messages,
-        temperature: typeof settings.temperature === "number" ? settings.temperature : 0.2,
-        stream: false
-      };
-      if (tools && tools.length) {
-        body.tools = tools;
-        body.tool_choice = "auto";
-      }
-      const headers = { "Content-Type": "application/json" };
-      if (settings.apiKey) headers.Authorization = `Bearer ${settings.apiKey}`;
-      const resp = await fetch(base + "/chat/completions", {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: ctrl.signal
-      });
-      const text = await resp.text();
-      if (!resp.ok) return { ok: false, error: `HTTP ${resp.status}\uFF1A${text.slice(0, 500)}` };
-      let data;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        return { ok: false, error: "\u6A21\u578B\u8FD4\u56DE\u7684\u4E0D\u662F JSON\uFF1A" + text.slice(0, 200) };
-      }
-      const message = data?.choices?.[0]?.message;
-      if (!message) return { ok: false, error: "\u6A21\u578B\u54CD\u5E94\u7F3A\u5C11 choices[0].message\uFF1A" + text.slice(0, 200) };
-      return { ok: true, message };
-    } catch (e3) {
-      if (e3?.name === "AbortError") return { ok: false, error: `\u8BF7\u6C42\u8D85\u65F6\uFF08${Math.round(timeoutMs / 1e3)} \u79D2\uFF09` };
-      return { ok: false, error: String(e3?.message || e3) };
-    } finally {
-      clearTimeout(timer);
+    if (!base) return { ok: false, error: "\u672A\u914D\u7F6E\u6A21\u578B\u63A5\u53E3\u5730\u5740\uFF08\u8BBE\u7F6E\u9875\u586B\u5199\uFF0C\u5982 http://localhost:11434/v1\uFF09", attempts: 0 };
+    if (!settings.model) return { ok: false, error: "\u672A\u914D\u7F6E\u6A21\u578B\u540D\u79F0\uFF08\u8BBE\u7F6E\u9875\u53EF\u201C\u5237\u65B0\u6A21\u578B\u5217\u8868\u201D\u540E\u9009\u62E9\uFF09", attempts: 0 };
+    const url = base + "/chat/completions";
+    const body = {
+      model: settings.model,
+      messages,
+      temperature: typeof settings.temperature === "number" ? settings.temperature : 0.2,
+      stream: false
+    };
+    if (tools && tools.length) {
+      body.tools = tools;
+      body.tool_choice = "auto";
     }
+    const headers = { "Content-Type": "application/json" };
+    if (settings.apiKey) headers.Authorization = `Bearer ${settings.apiKey}`;
+    const bodyText = JSON.stringify(body);
+    const maxAttempts = retryDelays.length + 1;
+    let lastError = "";
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0) await sleep2(retryDelays[attempt - 1]);
+      try {
+        const r3 = await transportFetch(url, { method: "POST", headers, body: bodyText }, timeoutMs);
+        if (r3.status < 200 || r3.status >= 300) {
+          const err = `HTTP ${r3.status}\uFF1A${r3.text.slice(0, 500)}`;
+          if (isRetryableStatus(r3.status) && attempt + 1 < maxAttempts) {
+            lastError = err;
+            continue;
+          }
+          return { ok: false, error: err, attempts: attempt + 1 };
+        }
+        const text = r3.text;
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          return { ok: false, error: "\u6A21\u578B\u8FD4\u56DE\u7684\u4E0D\u662F JSON\uFF1A" + text.slice(0, 200), attempts: attempt + 1 };
+        }
+        const message = data?.choices?.[0]?.message;
+        if (!message) return { ok: false, error: "\u6A21\u578B\u54CD\u5E94\u7F3A\u5C11 choices[0].message\uFF1A" + text.slice(0, 200), attempts: attempt + 1 };
+        return { ok: true, message, attempts: attempt + 1 };
+      } catch (e3) {
+        if (e3?.name === "AbortError") {
+          return { ok: false, error: `\u8BF7\u6C42\u8D85\u65F6\uFF08${Math.round(timeoutMs / 1e3)} \u79D2\uFF09`, attempts: attempt + 1 };
+        }
+        const raw = String(e3?.message || e3);
+        if (isTransientFetchError(raw) && attempt + 1 < maxAttempts) {
+          lastError = raw;
+          continue;
+        }
+        const err = isTransientFetchError(raw) ? `\u8FDE\u63A5\u4E0D\u4E0A\u6A21\u578B\u670D\u52A1 ${url}\uFF08${raw}\uFF09` : raw;
+        return { ok: false, error: err, attempts: attempt + 1 };
+      }
+    }
+    return { ok: false, error: lastError || "\u6A21\u578B\u8C03\u7528\u5931\u8D25", attempts: maxAttempts };
   }
   async function listModels(settings) {
     const base = normalizeBase(settings.baseUrl);
     if (!base) return { ok: false, error: "\u672A\u586B\u5199\u63A5\u53E3\u5730\u5740" };
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15e3);
     try {
       const headers = {};
       if (settings.apiKey) headers.Authorization = `Bearer ${settings.apiKey}`;
-      const resp = await fetch(base + "/models", { headers, signal: ctrl.signal });
-      const text = await resp.text();
-      if (!resp.ok) return { ok: false, error: `HTTP ${resp.status}\uFF1A${text.slice(0, 300)}` };
+      const r3 = await transportFetch(base + "/models", { method: "GET", headers }, 15e3);
+      if (r3.status < 200 || r3.status >= 300) return { ok: false, error: `HTTP ${r3.status}\uFF1A${r3.text.slice(0, 300)}` };
       let data;
       try {
-        data = JSON.parse(text);
+        data = JSON.parse(r3.text);
       } catch {
         return { ok: false, error: "\u8FD4\u56DE\u4E0D\u662F JSON" };
       }
@@ -2431,9 +2540,7 @@
       const models = arr.map((m3) => m3?.id || m3?.name || m3?.model).filter(Boolean);
       return { ok: true, models: Array.from(new Set(models)) };
     } catch (e3) {
-      return { ok: false, error: e3?.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : String(e3?.message || e3) };
-    } finally {
-      clearTimeout(timer);
+      return { ok: false, error: e3?.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : String(e3 && e3.message || e3) };
     }
   }
 
@@ -2658,7 +2765,9 @@ ${SCRIPT_CONTRACT}
     engine2.busy = true;
     engine2.emit();
     const history = engine2.apiHistory;
+    const histStart = history.length;
     const imgs = (images || []).filter((s3) => typeof s3 === "string" && s3.length > 0);
+    const retryPayload = { text: userText, ...imgs.length ? { images: imgs } : {} };
     let userContent = userText;
     if (imgs.length) {
       if (engine2.settings.supportsVision !== false) {
@@ -2679,9 +2788,12 @@ ${SCRIPT_CONTRACT}
         const tools = buildToolSchemas(engine2.runtime.attached);
         const res = await chatCompletion(engine2.settings, [{ role: "system", content: buildSystemPrompt(engine2) }, ...history], tools);
         if (!res.ok) {
+          history.length = histStart;
           placeholder.pending = false;
           placeholder.role = "error";
-          placeholder.content = "\u6A21\u578B\u8C03\u7528\u5931\u8D25\uFF1A" + res.error + "\n\n\uFF08\u8BF7\u70B9\u53F3\u4E0A\u89D2\u201C\u8BBE\u7F6E\u201D\u786E\u8BA4\u63A5\u53E3\u5730\u5740\u3001\u6A21\u578B\u540D\uFF0C\u4EE5\u53CA\u672C\u5730\u6A21\u578B\u670D\u52A1\u662F\u5426\u5DF2\u542F\u52A8\uFF09";
+          const retried = res.attempts && res.attempts > 1 ? `\u5DF2\u81EA\u52A8\u91CD\u8BD5 ${res.attempts - 1} \u6B21\u4ECD\u5931\u8D25\u3002` : "";
+          placeholder.content = "\u6A21\u578B\u8C03\u7528\u5931\u8D25\uFF1A" + res.error + "\n\n\uFF08" + retried + "\u8BF7\u70B9\u53F3\u4E0A\u89D2\u201C\u8BBE\u7F6E\u201D\u786E\u8BA4\u63A5\u53E3\u5730\u5740\u3001\u6A21\u578B\u540D\uFF0C\u4EE5\u53CA\u672C\u5730\u6A21\u578B\u670D\u52A1\u662F\u5426\u5DF2\u542F\u52A8\uFF1B\u670D\u52A1\u6062\u590D\u540E\u70B9\u4E0B\u65B9\u300C\u91CD\u8BD5\u300D\u5373\u53EF\uFF09";
+          placeholder.retry = retryPayload;
           break;
         }
         const msg = res.message;
@@ -2751,9 +2863,11 @@ ${SCRIPT_CONTRACT}
         if (!placeholder.content) placeholder.content = `\uFF08\u5DF2\u8FBE\u5230\u6700\u5927\u5DE5\u5177\u8C03\u7528\u6B65\u6570 ${MAX_STEPS}\uFF0C\u5148\u505C\u5728\u8FD9\u91CC\u3002\u53EF\u4EE5\u628A\u95EE\u9898\u62C6\u5C0F\u4E00\u70B9\u518D\u95EE\uFF09`;
       }
     } catch (e3) {
+      history.length = histStart;
       placeholder.pending = false;
       placeholder.role = "error";
-      placeholder.content = "Agent \u8FD0\u884C\u51FA\u9519\uFF1A" + String(e3?.message || e3);
+      placeholder.content = "Agent \u8FD0\u884C\u51FA\u9519\uFF1A" + String(e3?.message || e3) + "\n\n\uFF08\u53EF\u70B9\u4E0B\u65B9\u300C\u91CD\u8BD5\u300D\u91CD\u53D1\u8FD9\u6761\uFF09";
+      placeholder.retry = retryPayload;
     } finally {
       engine2.busy = false;
       engine2.trimHistory();
@@ -4129,6 +4243,18 @@ ${lines.join("\n")}`;
       this.apiHistory = [];
       this.emit();
     }
+    /** 错误气泡上的「重试」：保留原用户气泡，去掉错误气泡后重发同一轮请求 */
+    async retryMessage(id) {
+      if (this.busy) return;
+      const idx = this.messages.findIndex((m3) => m3.id === id);
+      if (idx < 0 || idx !== this.messages.length - 1) return;
+      const msg = this.messages[idx];
+      if (msg.role !== "error" || !msg.retry) return;
+      const { text, images } = msg.retry;
+      this.messages.splice(idx, 1);
+      this.emit();
+      await runAgentTurn(this, text, images || []);
+    }
     trimHistory() {
       while (this.apiHistory.length > 70) this.apiHistory.shift();
       while (this.apiHistory.length && this.apiHistory[0].role === "tool") this.apiHistory.shift();
@@ -4518,13 +4644,17 @@ ${lines.join("\n")}`;
             ] }))
           ] })
         ] }),
-        engine.messages.map((m3) => /* @__PURE__ */ u3("div", { class: `msg msg-${m3.role}`, children: /* @__PURE__ */ u3("div", { class: "bubble", children: [
+        engine.messages.map((m3, idx) => /* @__PURE__ */ u3("div", { class: `msg msg-${m3.role}`, children: /* @__PURE__ */ u3("div", { class: "bubble", children: [
           m3.images && m3.images.length > 0 && /* @__PURE__ */ u3("div", { class: "msg-imgs", children: m3.images.map((src) => /* @__PURE__ */ u3("img", { src, alt: "\u7528\u6237\u56FE\u7247" })) }),
           m3.pending && !m3.content && /* @__PURE__ */ u3("span", { class: "thinking", children: [
             "\u601D\u8003\u4E2D",
             /* @__PURE__ */ u3("span", { class: "dots", children: "\u2026" })
           ] }),
           m3.content && /* @__PURE__ */ u3("div", { class: "md", dangerouslySetInnerHTML: { __html: renderMarkdown(m3.content) } }),
+          m3.role === "error" && m3.retry && idx === engine.messages.length - 1 && /* @__PURE__ */ u3("div", { class: "msg-retry-row", children: [
+            /* @__PURE__ */ u3("button", { class: "btn btn-primary btn-sm", disabled: engine.busy, onClick: () => void engine.retryMessage(m3.id), children: "\u91CD\u8BD5" }),
+            /* @__PURE__ */ u3("span", { class: "muted", children: "\u6A21\u578B\u670D\u52A1\u6062\u590D\u540E\u70B9\u8FD9\u91CC\u91CD\u53D1\u4E0A\u4E00\u6761" })
+          ] }),
           m3.trace && m3.trace.length > 0 && /* @__PURE__ */ u3("details", { class: "trace", children: [
             /* @__PURE__ */ u3("summary", { children: [
               "\u5DE5\u5177\u8C03\u7528 ",
@@ -4821,4 +4951,41 @@ ${lines.join("\n")}`;
   }
   R(/* @__PURE__ */ u3(App, {}), document.getElementById("app"));
   window.__engine = engine;
+  if (window.parent && window.parent !== window) {
+    window.addEventListener("message", (ev) => {
+      if (ev.source !== window.parent) return;
+      const d3 = ev.data;
+      if (!d3 || d3.__pi !== "extDownloadCsv" || typeof d3.filename !== "string" || typeof d3.text !== "string") return;
+      const requestId = String(d3.requestId || "");
+      try {
+        const blob = new Blob([d3.text], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a3 = document.createElement("a");
+        a3.href = url;
+        a3.download = d3.filename;
+        a3.style.display = "none";
+        (document.body || document.documentElement).appendChild(a3);
+        a3.click();
+        setTimeout(() => {
+          try {
+            a3.remove();
+          } catch {
+          }
+          try {
+            URL.revokeObjectURL(url);
+          } catch {
+          }
+        }, 2e3);
+        try {
+          window.parent.postMessage({ __pi: "extDownloadCsvResult", requestId, ok: true }, "*");
+        } catch {
+        }
+      } catch (e3) {
+        try {
+          window.parent.postMessage({ __pi: "extDownloadCsvResult", requestId, ok: false, error: String(e3 && e3.message || e3) }, "*");
+        } catch {
+        }
+      }
+    });
+  }
 })();

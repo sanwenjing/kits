@@ -597,7 +597,7 @@ export function pageScriptMain(
       setTimeout(() => { try { btn.textContent = restore; } catch { /* ignore */ } }, 1500);
     };
 
-    const downloadText = (filename: string, text: string, mime: string): boolean => {
+    const downloadByAnchor = (filename: string, text: string, mime: string): boolean => {
       try {
         const blob = new Blob([text], { type: mime });
         const url = URL.createObjectURL(blob);
@@ -610,6 +610,36 @@ export function pageScriptMain(
         setTimeout(() => { try { a.remove(); } catch { /* ignore */ } try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1500);
         return true;
       } catch { return false; }
+    };
+
+    // 优先交给扩展后台用 chrome.downloads 保存；内容脚本不在/接口失败时再退回页面里的 a[download]
+    const downloadText = (filename: string, text: string, mime: string): Promise<boolean> => {
+      return new Promise((resolve) => {
+        const requestId = 'pi-dl-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+        let done = false;
+        let timer: any = 0;
+        const finish = (ok: boolean) => {
+          if (done) return;
+          done = true;
+          try { window.removeEventListener('message', onMsg); } catch { /* ignore */ }
+          clearTimeout(timer);
+          resolve(ok);
+        };
+        const onMsg = (ev: MessageEvent) => {
+          if (ev.source !== window) return;
+          const d: any = ev.data;
+          if (!d || d.__pi !== 'downloadResult' || d.requestId !== requestId) return;
+          if (d.ok) finish(true);
+          else finish(downloadByAnchor(filename, text, mime));
+        };
+        try { window.addEventListener('message', onMsg); } catch { /* ignore */ }
+        timer = setTimeout(() => finish(downloadByAnchor(filename, text, mime)), 2500);
+        try {
+          window.postMessage({ __pi: 'downloadRequest', requestId, filename, text, mime }, '*');
+        } catch {
+          finish(downloadByAnchor(filename, text, mime));
+        }
+      });
     };
 
     const renderLegacy = (res: NormResult) => {
@@ -753,10 +783,13 @@ export function pageScriptMain(
       copyText(text, () => flashLabel(copyBtn, '已复制 ✓', '复制全部'));
     });
     exportBtn.addEventListener('click', () => {
-      if (!currentDramas.length) return;
-      const ok = downloadText(csvFileName(currentDramas), buildCsv(currentDramas), 'text/csv;charset=utf-8');
-      if (ok) flashLabel(exportBtn, '已导出 ✓', '导出 CSV');
-      else flashLabel(exportBtn, '导出失败', '导出 CSV');
+      if (!currentDramas.length || exportBtn.disabled) return;
+      exportBtn.disabled = true;
+      exportBtn.textContent = '导出中…';
+      void downloadText(csvFileName(currentDramas), buildCsv(currentDramas), 'text/csv;charset=utf-8').then((ok) => {
+        exportBtn.disabled = false;
+        flashLabel(exportBtn, ok ? '已导出 ✓' : '导出失败', '导出 CSV');
+      });
     });
 
     return { ok: true, mounted: true, id, title, button: buttonLabel };

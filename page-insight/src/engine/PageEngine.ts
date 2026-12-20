@@ -1087,6 +1087,19 @@ export class PageEngine {
     this.emit();
   }
 
+  /** 错误气泡上的「重试」：保留原用户气泡，去掉错误气泡后重发同一轮请求 */
+  async retryMessage(id: string): Promise<void> {
+    if (this.busy) return;
+    const idx = this.messages.findIndex((m) => m.id === id);
+    if (idx < 0 || idx !== this.messages.length - 1) return;
+    const msg = this.messages[idx];
+    if (msg.role !== 'error' || !msg.retry) return;
+    const { text, images } = msg.retry;
+    this.messages.splice(idx, 1);
+    this.emit();
+    await runAgentTurn(this, text, images || []);
+  }
+
   trimHistory(): void {
     while (this.apiHistory.length > 70) this.apiHistory.shift();
     while (this.apiHistory.length && this.apiHistory[0].role === 'tool') this.apiHistory.shift();

@@ -10,6 +10,86 @@ const sp: any = (chrome as any).sidePanel;
 const PANEL_KEY = 'piPanelWin';
 const DIAG_KEY = 'piDrawerDiag';
 
+function sanitizeCsvName(name: any): string {
+  let n = String(name || 'page-insight.csv').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim();
+  if (!n) n = 'page-insight.csv';
+  if (!/\.csv$/i.test(n)) n += '.csv';
+  if (n.length > 120) n = n.slice(0, 116) + '.csv';
+  return n;
+}
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const sub = bytes.subarray(i, i + chunk);
+    let s = '';
+    for (let j = 0; j < sub.length; j++) s += String.fromCharCode(sub[j]);
+    binary += s;
+  }
+  return btoa(binary);
+}
+
+// 模型请求统一走后台 Service Worker：
+// 360 极速浏览器会把「HTTPS 页面里的扩展 iframe」向局域网 HTTP 模型服务发起的 fetch
+// 当成 mixed-content 拦掉（Failed to fetch），后台 Service Worker 不受页面混合内容限制。
+// 页面小工具的 CSV 导出也走后台 chrome.downloads：页面里 a[download]+blob 容易被站点全局点击拦截/被 360 下载策略拦掉。
+chrome.runtime.onMessage.addListener((msg: any, _sender, sendResponse) => {
+  if (!msg) return;
+  if (msg.cmd === 'piSwFetch') {
+    const url = String(msg.url || '');
+    if (!/^https?:\/\//i.test(url)) {
+      sendResponse({ ok: false, error: '无效的请求地址' });
+      return;
+    }
+    const timeoutMs = Math.max(1000, Number(msg.timeoutMs) || 240000);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const method = String(msg.method || 'GET').toUpperCase();
+    const headers = msg.headers && typeof msg.headers === 'object' ? msg.headers : {};
+    const body = typeof msg.body === 'string' ? msg.body : undefined;
+    fetch(url, { method, headers, body, signal: ctrl.signal, credentials: 'omit' })
+      .then(async (resp) => {
+        const text = await resp.text();
+        sendResponse({ ok: true, status: resp.status, statusText: resp.statusText, text });
+      })
+      .catch((e: any) => {
+        if (e && e.name === 'AbortError') sendResponse({ ok: false, timeout: true, error: `请求超时（${Math.round(timeoutMs / 1000)} 秒）` });
+        else sendResponse({ ok: false, error: String((e && e.message) || e) });
+      })
+      .finally(() => clearTimeout(timer));
+    return true;
+  }
+  if (msg.cmd === 'piDownloadCsv') {
+    const filename = sanitizeCsvName(msg.filename);
+    const text = String(msg.text == null ? '' : msg.text);
+    const dataUrl = 'data:text/csv;charset=utf-8;base64,' + utf8ToBase64(text);
+    const testApi: any = (globalThis as any).__piTest;
+    if (testApi && testApi.captureDownloads) {
+      testApi.lastDownload = { filename, text, dataUrlPrefix: dataUrl.slice(0, 48) };
+      sendResponse({ ok: true, id: 0, test: true });
+      return;
+    }
+    const dl: any = (chrome as any).downloads;
+    if (!dl || typeof dl.download !== 'function') {
+      sendResponse({ ok: false, error: 'downloads API 不可用' });
+      return;
+    }
+    try {
+      Promise.resolve(dl.download({ url: dataUrl, filename, saveAs: false, conflictAction: 'uniquify' }))
+        .then((id: any) => sendResponse({ ok: true, id }))
+        .catch((e: any) => {
+          const le = (chrome as any).runtime.lastError;
+          sendResponse({ ok: false, error: String((e && e.message) || (le && le.message) || e || '下载失败') });
+        });
+    } catch (e: any) {
+      sendResponse({ ok: false, error: String((e && e.message) || e) });
+    }
+    return true;
+  }
+});
+
 async function clearDiag(): Promise<void> {
   try { await chrome.storage.local.remove(DIAG_KEY); } catch { /* ignore */ }
   try { await chrome.action.setBadgeText({ text: '' }); } catch { /* ignore */ }
@@ -159,6 +239,8 @@ chrome.action.onClicked.addListener((tab) => {
 // 自动化测试入口（Service Worker 全局；页面脚本访问不到）
 try {
   (globalThis as any).__piTest = {
+    captureDownloads: false,
+    lastDownload: null as any,
     actionClickTab: async (tabId: number) => {
       const t = await chrome.tabs.get(tabId);
       return await onActionClick(t);

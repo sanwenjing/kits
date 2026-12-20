@@ -22,8 +22,8 @@ page-insight/
 │  └─ shared/              # 类型、模型档案存取、图片压缩、页面小工具匹配、技能纯函数（skills.ts）、工具函数
 ├─ fixtures/demo-site/     # 本地演示页（用于单测与冒烟；crawl/ 是列表→详情→播放 的下钻测试页）
 ├─ test/
-│  ├─ run-tests.ts         # 静态分析器 + 跨页下钻 + 页面小工具匹配 + 技能纯函数 单元测试（41 组）
-│  ├─ smoke-test.mjs       # 真实 Chrome 无头端到端冒烟（86 项，含停靠面板/补注入/技能系统）
+│  ├─ run-tests.ts         # 静态分析器 + 跨页下钻 + 页面小工具匹配 + 技能纯函数 + 模型重试 单元测试（44 组）
+│  ├─ smoke-test.mjs       # 真实 Chrome 无头端到端冒烟（88 项，含停靠面板/补注入/技能系统/失败重试）
 │  └─ artifacts/           # 冒烟测试截图与导出样例
 └─ dist/                   # 构建产物（加载这个目录）
 ```
@@ -34,8 +34,8 @@ page-insight/
 cd page-insight
 npm install            # 首次
 npm run typecheck      # tsc --noEmit
-npm test               # 单测（41 组）
-npm run smoke          # 构建 + 真实 Chrome 无头冒烟（86 项；需要本机 Chrome，可用 CHROME_PATH 指定）
+npm test               # 单测（44 组）
+npm run smoke          # 构建 + 真实 Chrome 无头冒烟（88 项；需要本机 Chrome，可用 CHROME_PATH 指定）
 ```
 
 冒烟测试会：用 CDP `Extensions.loadUnpacked` 加载 `dist` → 打开演示页 → 驱动侧边栏引擎完成静态查询、DOM/CSS/JS 改动草案→应用→撤销、运行时观测（事件监听/找值/CPU 采样/断点暂停/作用域变量/调用栈/恢复）→ 在列表页让 mock 模型提议页面小工具（`propose_page_script`：试跑 → 安装 → 页面右下角按钮 → 点按钮抓出「2 部剧 / 3 条线路 / 5 集」缩进树（点单集复制 / 复制本线路纯地址 / 复制全部缩进文本 / 导出带 BOM 的缩进 CSV）→ 结构校验拦下“片名写成第03集”和旧版扁平结构 → 刷新自动挂载 → 不匹配页面不注入）→ **技能系统**（卡片「存为技能」→ 技能库；`create_skill` 新建/同名更新；`read_skill` 全文/部分匹配/找不到列表；系统提示词只放技能目录并标【当前站点可用】；输入框上方「现成技能」chip 点一下 → mock 模型先 read_skill 再作答）→ 多模型切换、图片输入（看图模型 / 纯文本模型）→ **F12 式停靠面板**（`piToggleDrawer` → 页面右侧全高 fixed 面板 top/right/bottom 0、无圆角、默认宽 420px、`html` margin-right 420px 让页面缩窄 → iframe 加载 `sidepanel.html?tabId=..&embed=1` 并完成索引 → 拖拽分隔条 420→520px 且记住宽度 → 收起恢复全宽 → 再展开沿用 520px → 后台真实 `onActionClick` 通道收起 → 重复补注入 `content.js` 幂等且只有 1 个宿主 → 独立小窗兜底诊断条显示失败原因并可清除）→ 设置页（模型编辑、小工具列表、技能库列表 + 新建并保存技能）→ 截图到 `test/artifacts/`。
@@ -47,7 +47,7 @@ npm run smoke          # 构建 + 真实 Chrome 无头冒烟（86 项；需要�
 2. Chrome：地址栏打开 `chrome://extensions` → 打开右上角“开发者模式” → “加载已解压的扩展程序” → 选择 `page-insight/dist`。
 3. 360 极速浏览器 X：地址栏切到**极速模式** → 打开 `chrome://extensions` 或扩展管理 → 开启开发者模式 → 加载已解压的扩展 → 选择 `page-insight/dist`。
 4. 打开任意网页，点工具栏上的扩展图标即可**在当前页面里**打开面板（“页面洞察 Page Insight”）：
-   - **默认：F12 式停靠面板**（Chrome / 360 一致）。点图标 → 页面右侧**贴边全高停靠**一块面板（无圆角、无外边距，像 DevTools 停靠右侧）：同时给 `<html>` 加 `margin-right`（默认 420px；`!important`，不改站点原内联值，关闭时原样还原），页面内容缩窄重排让位，而不是盖在页面上的浮层卡片或独立窗口。面板里用 iframe 嵌 `sidepanel.html?tabId=<当前标签页>&embed=1`（仍是扩展页面，`chrome.debugger` / 跨域 `fetch` / `chrome.storage` 能力完整，不受站点脚本干扰），不弹新窗口、不抢焦点。左侧分隔线可左右拖拽调宽（320–760px，自动给页面至少留 160px；双击恢复 420px，宽度记在 `chrome.storage.local.piDrawerWidth`）。左上角伸出的「›」收起；收起后页面恢复全宽，右边缘留一条竖着的「页面洞察」按钮，点它再展开（同一个 iframe，不重复加载，记住的宽度一起恢复）。再点一次工具栏图标也会收起。抽屉关闭状态下打开设置页会新开标签页（`options.html`）。
+   - **默认：F12 式停靠面板**（Chrome / 360 一致）。点图标 → 页面右侧**贴边全高停靠**一块面板（无圆角、无外边距，像 DevTools 停靠右侧）：同时给 `<html>` 加 `margin-right`（默认 420px；`!important`，不改站点原内联值，关闭时原样还原），页面内容缩窄重排让位，而不是盖在页面上的浮层卡片或独立窗口。面板里用 iframe 嵌 `sidepanel.html?tabId=<当前标签页>&embed=1`（仍是扩展页面，`chrome.debugger` / `chrome.storage` 能力完整；模型请求与模型列表查询统一由后台 Service Worker 代发 `piSwFetch`，避开 360 对 HTTPS 页面内 iframe 访问局域网 HTTP 服务的 mixed-content 拦截），不弹新窗口、不抢焦点。左侧分隔线可左右拖拽调宽（320–760px，自动给页面至少留 160px；双击恢复 420px，宽度记在 `chrome.storage.local.piDrawerWidth`）。左上角伸出的「›」收起；收起后页面恢复全宽，右边缘留一条竖着的「页面洞察」按钮，点它再展开（同一个 iframe，不重复加载，记住的宽度一起恢复）。再点一次工具栏图标也会收起。抽屉关闭状态下打开设置页会新开标签页（`options.html`）。
    - **自动补注入**：点图标时后台先给当前页内容脚本发 `piToggleDrawer`；如果发不通（扩展重载前打开的老标签页、静态注入没跑起来、360 下内容脚本不在等），后台**自动用 `chrome.scripting.executeScript({files:['content.js']})` 补注入一次再重试**（`content.js` 有防重复加载守卫，重复注入不会重复注册监听/多出宿主），成功能正常停靠。
    - **兜底与诊断**：补注入仍失败（如 `chrome://*`、扩展商店、浏览器内置页）→ 支持 `chrome.sidePanel` 的 Chrome 走原生侧边栏；360 极速浏览器 X 的 `chrome.sidePanel` 一律报 `API Unavailable`，退回**独立小窗**模式，同时把失败步骤记到 `chrome.storage.local.piDrawerDiag`、工具栏图标标 `!`，小窗顶部会显示一条黄色诊断条（如“内容脚本无响应（…）→ 补注入失败（…）”）和「知道了」按钮；刷新页面后再点图标重试即可。
    - `manifest.json` 的 `web_accessible_resources` 只放行了 `sidepanel.html` 与它用到的 3 个资源（`assets/sidepanel.js`、`assets/sidepanel.css`、`assets/analyzer.worker.js`），供页面内 iframe 加载。
@@ -68,6 +68,12 @@ npm run smoke          # 构建 + 真实 Chrome 无头冒烟（86 项；需要�
 | 支持图片输入 | 勾选后，对话框里粘贴/拖入的截图会以 `image_url` 多模态内容发给模型（压缩到最长边 1280 的 JPEG）；没勾选则不发图，只在文字里提醒“图片没有发给模型” |
 
 模型需支持 tool calling / function calling（`/chat/completions` 带 `tools`）。模型档案存在 `chrome.storage.local` 的 `models` + `activeModelId`；老版本的单份 `settings` 首次加载会自动迁移成一条“默认模型”。
+
+模型连接偶尔抖动或本地服务刚启动时，`chatCompletion` 会自动短退避重试 3 次（HTTP 408/429/5xx 和 `Failed to fetch` 网络错误）；仍失败时错误气泡会回滚这一轮未完成的 API 历史，并带「重试」按钮，服务恢复后点一下即可重发原消息，不会重复追加用户气泡。
+
+为什么模型请求要经后台 `piSwFetch` 转发：360 极速浏览器 X（Chromium 122）会把「HTTPS 页面里的扩展 iframe」向局域网 HTTP 模型服务发起的 `fetch` 当成 `mixed-content` 拦截（`Failed to fetch`，打开 HTTP 页面或顶层扩展页则正常）。改由扩展后台 Service Worker 发请求可绕开该限制，界面和设置页里的模型调用/模型列表走同一通道。
+
+为什么「导出 CSV」不直接在页面里点下载：页面主世界创建的 blob 下载可能被站点全局 click 拦截，而 360 的 `chrome.downloads.download` 实测会忽略 `filename` 参数（文件被存成 `download.csv`）。现在的链路是：结果面板 `postMessage` → 内容脚本 → 内嵌抽屉的扩展页面（`sidepanel.html?embed=1`）里自己用 blob + `<a download>` 触发下载（保留中文文件名，不走站点页面上下文）；抽屉 iframe 尚未创建或超时时，回退到后台 `piDownloadCsv`（`chrome.downloads.download`），最后再兜底页面内 anchor。
 
 ## 一个对话框能做什么
 
@@ -131,4 +137,4 @@ npm run smoke          # 构建 + 真实 Chrome 无头冒烟（86 项；需要�
 - 只在 Chrome 158 无头与 360 极速浏览器 X（Chromium 122）实测；其他 Chromium 内核浏览器未验证。
 - 停靠面板给页面让位用的是 `html { margin-right: Npx !important }`：对写死 `min-width` / 大量 `100vw` 的站点可能仍出现横向滚动条或 fixed 元素被面板盖住右侧（视觉上就是页面被截在分隔线处）；它不能像 DevTools 那样真正修改浏览器视口。
 - 停靠面板拖拽用 pointer capture：往左拖宽时鼠标会滑进面板内的 iframe（独立文档），不捕获指针的话 `pointerup` 会丢、松手后鼠标再划页面还会继续改宽度且收起按钮点不到；现已在 `pointerdown` 调用 `setPointerCapture` 并监听 `pointercancel` / `lostpointercapture` / `blur` 兜底。宽度按 `documentElement.clientWidth` 计算，对齐 fixed 定位（360 有 17px 级滚动条时鼠标与分隔线不会错位）。
-- 实测范围：Chrome 158 无头冒烟 86 项；**360 极速浏览器 X 22.3 桌面端实测**：点工具栏「页」图标 → 页面右侧全高停靠（默认 420px、页面缩窄让位）→ 拖分隔条到约 520px 并记住（松手后移动鼠标不再漂移）→ 双击分隔条恢复 420px → 点「›」收起出现右侧蓝色竖条、点竖条再展开沿用 520px → 刷新页面后再点图标照常停靠。`test/artifacts/` 里保留了 Chrome 无头冒烟在本地演示页生成的截图。
+- 实测范围：Chrome 158 无头冒烟 88 项；**360 极速浏览器 X 22.3 桌面端实测**：点工具栏「页」图标 → 页面右侧全高停靠（默认 420px、页面缩窄让位）→ 拖分隔条到约 520px 并记住（松手后移动鼠标不再漂移）→ 双击分隔条恢复 420px → 点「›」收起出现右侧蓝色竖条、点竖条再展开沿用 520px → 刷新页面后再点图标照常停靠。`test/artifacts/` 里保留了 Chrome 无头冒烟在本地演示页生成的截图。

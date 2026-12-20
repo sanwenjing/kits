@@ -1,15 +1,17 @@
 // 分析器 + 索引 单元测试（node 运行，esbuild 打包为 cjs）
 import assert from 'node:assert';
+import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { analyzeScripts } from '../src/analyzer/analyze';
 import { PageIndex } from '../src/engine/PageIndex';
 import { deepCrawlForMedia, extractLinks, scanM3u8, extractTitle, isSkippedLink, scoreLink } from '../src/engine/crawl';
+import { chatCompletion } from '../src/agent/model';
 import {
   normalizeHost, matchesPageScript, normalizeScriptResult, validateScriptResult,
   flattenLegacyItems, buildTreeText, buildResultCsv, csvFileName,
 } from '../src/shared/pageScripts';
-import type { ScriptDrama, ScriptInput, ScriptDraft, SkillRecord } from '../src/shared/types';
+import type { ModelSettings, ScriptDrama, ScriptInput, ScriptDraft, SkillRecord } from '../src/shared/types';
 import {
   normalizeSkill, skillMatchesSite, buildSkillCatalog, formatSkillMarkdown,
   skillFromDraft, parseSkillsImport, mergeSkills,
@@ -534,8 +536,91 @@ async function crawlAsyncTests() {
     assert.equal(rep2.pagesFetched, 5); // 起始页 + 2 详情 + 2 播放
   });
 
+  await modelRetryTests();
   console.log(`\n${passed} 项断言组通过${process.exitCode ? '，存在失败项' : ''}`);
   if (process.exitCode) process.exit(1);
+}
+
+async function modelRetryTests() {
+  const mtest = async (name: string, fn: () => Promise<void>) => {
+    try { await fn(); passed++; console.log(`  ✓ ${name}`); }
+    catch (e: any) { console.error(`  ✗ ${name}\n    ${e?.stack || e}`); process.exitCode = 1; }
+  };
+  console.log('model retry tests:');
+  let hits = 0;
+  let failFirst = 0;
+  const srv = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      hits++;
+      if (failFirst > 0) {
+        failFirst--;
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end('{"error":"starting"}');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '恢复了' } }] }));
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const port = (srv.address() as any).port;
+  const settings: ModelSettings = {
+    id: 't', name: 't', baseUrl: `http://127.0.0.1:${port}/v1`, model: 'mock', apiKey: '', temperature: 0.2, supportsVision: false,
+  };
+  try {
+    await mtest('chatCompletion：服务临时 503 会自动重试并成功', async () => {
+      hits = 0; failFirst = 1;
+      const r = await chatCompletion(settings, [{ role: 'user', content: 'hi' }], [], 5000, [5, 5]);
+      assert.equal(r.ok, true);
+      assert.equal(r.message?.content, '恢复了');
+      assert.equal(r.attempts, 2);
+      assert.equal(hits, 2);
+    });
+
+    await mtest('chatCompletion：连接失败自动重试完所有次数后返回可读错误', async () => {
+      const probe = http.createServer();
+      await new Promise<void>((r) => probe.listen(0, '127.0.0.1', () => r()));
+      const deadPort = (probe.address() as any).port;
+      await new Promise<void>((r) => probe.close(() => r()));
+      const r = await chatCompletion(
+        { ...settings, baseUrl: `http://127.0.0.1:${deadPort}/v1` },
+        [{ role: 'user', content: 'hi' }], [], 3000, [5, 5],
+      );
+      assert.equal(r.ok, false);
+      assert.equal(r.attempts, 3);
+      assert.ok(/连接不上模型服务/.test(String(r.error)), String(r.error));
+    });
+
+    await mtest('chatCompletion：扩展页经后台 piSwFetch 桥接发请求', async () => {
+      let seen: any = null;
+      const orig = (globalThis as any).chrome;
+      (globalThis as any).chrome = {
+        runtime: {
+          id: 'test-ext',
+          lastError: undefined,
+          sendMessage: (msg: any, cb: (resp: any) => void) => {
+            seen = msg;
+            cb({ ok: true, status: 200, text: JSON.stringify({ choices: [{ message: { role: 'assistant', content: '桥接成功' } }] }) });
+          },
+        },
+      };
+      try {
+        const r = await chatCompletion(settings, [{ role: 'user', content: 'hi' }], [], 5000, [5]);
+        assert.equal(r.ok, true);
+        assert.equal(r.message?.content, '桥接成功');
+        assert.equal(seen?.cmd, 'piSwFetch');
+        assert.equal(seen?.url, settings.baseUrl + '/chat/completions');
+        assert.equal(seen?.method, 'POST');
+        assert.equal(seen?.timeoutMs, 5000);
+      } finally {
+        if (orig === undefined) delete (globalThis as any).chrome;
+        else (globalThis as any).chrome = orig;
+      }
+    });
+  } finally {
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
 }
 
 crawlAsyncTests();
