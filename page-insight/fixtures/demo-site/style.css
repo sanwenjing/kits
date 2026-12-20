@@ -1,0 +1,11 @@
+/* 演示页样式：用于验证元素命中规则 */
+body { font-family: system-ui, sans-serif; margin: 24px; color: #1f2937; }
+#title { font-size: 20px; margin-bottom: 12px; }
+.btn { padding: 8px 16px; border-radius: 6px; border: 1px solid #d1d5db; cursor: pointer; }
+.btn.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+.btn.primary:hover { opacity: 0.9; }
+#result { margin-top: 16px; font-weight: 600; }
+.result { color: #16a34a; }
+@media (max-width: 480px) {
+  #title { font-size: 16px; }
+}

@@ -1,0 +1,97 @@
+Chrome: Chrome/158.0.8127.91
+  ✓ 扩展已加载（Extensions.loadUnpacked 返回扩展 ID）
+扩展 ID: ldhbgnlbaifcamlpbbionehkpikaddge
+  ✓ 扩展 background service worker 已启动
+  ✓ 演示页加载完成
+  ✓ 扩展能看到演示页标签
+  ✓ 内容脚本采集可用（collect 返回 HTML/脚本/样式）
+  ✓ 侧边栏页面加载并完成索引（status=ready）
+  ✓ 索引统计：3 个 JS 文件（utils.js / app.js / inline-1.js）
+  ✓ 索引统计：符号 ≥15、调用边 ≥12、字面量 ≥10
+  ✓ find_value_in_source：secret-token-abc123 → window.__APP__.auth.token
+  ✓ get_callers(submitOrder) 包含 handleClick
+  ✓ get_callees(submitOrder) 含 validateForm/calcTotal/formatPrice/saveToken
+  ✓ find_call_path(handleClick → validateForm) 找到路径
+  ✓ get_element_info(#submit-btn)：tag=button 且命中多条 CSS 规则
+  ✓ get_media_urls：返回已加载资源 / 媒体元素 / iframe 线索
+  ✓ get_media_urls(query=app.js)：命中已加载的资源 URL
+  ✓ 下钻测试页（/crawl/list.html）已打开并拿到 tabId
+  ✓ 下钻测试页的侧边栏完成索引（ready）
+  ✓ find_media_deep：列表页→详情页→播放页 下钻，拿到 2 个入口的 m3u8（4 页）
+  ✓ find_media_deep(keyword=偶然)：只追匹配入口，拿到对应 m3u8
+  ✓ propose_page_script：生成并试跑通过（2 部剧 / 3 条线路 / 5 集）
+  ✓ 结构校验：片名写成“第03集”判试跑失败并提示原因（不生成可安装脚本）
+  ✓ 结构校验：旧版 {title, urls} 扁平结构判试跑失败并提示改用三层结构
+  ✓ propose_page_script：试跑不挂按钮（页面上还没有 __PI_SCRIPT_MOUNTED__）
+  ✓ 脚本卡片出现在对话下方（含 安装到页面 按钮、片名/线路/集数预览）
+  截图已保存: test/artifacts/script-card.png
+  ✓ installDraft：写入 pageScripts 并标记已安装
+  ✓ 安装后页面右下角出现悬浮按钮「抓 M3U8」（Shadow DOM）
+  ✓ 卡片「存为技能」→ 生成站点技能存入技能库（带 host/path、正文规则、原样脚本 code），卡片变「已存为技能」
+  ✓ create_skill：新建技能成功（写入技能库，返回 skillId / updated=false）
+  ✓ create_skill：同名再建 → 更新已有技能（同一个 skillId、updated=true，不重复）
+  ✓ read_skill：按名称读全文（返回正文 content + 附带脚本 code + host/pathRegex，并记使用次数）
+  ✓ read_skill：找不到时给 available 列表；记不全时按关键词部分匹配
+  ✓ 系统提示词技能目录：只列名字+一句话+范围，当前站点命中的标注【当前站点可用】，不带正文/脚本
+  ✓ 站点命中提示：输入框上方出现「现成技能」chip（演示站技能 / 抓本页所有剧集 M3U8），欢迎页也列出技能库
+  ✓ 点「现成技能」→ 发“用「演示站技能」处理当前页面” → 模型按系统提示词目录先调 read_skill，读到正文后作答（带工具轨迹）
+  ✓ 点按钮后脚本在页面里自己跑完：2 部剧 / 3 条线路 / 5 集，每集标题与地址一一对应
+  ✓ 结果面板状态行：完成：2 部剧 · 3 条线路 · 5 集
+  ✓ 点某一集 → 剪贴板只有这一集的地址
+  ✓ 「复制本线路地址」→ 只含该线路各集纯 URL（一行一条，按集序）
+  ✓ 「复制全部」→ 带片名/线路/集名的缩进树文本
+  ✓ 「导出 CSV」→ 文件名 M3U8-首片名等2部-日期.csv，内容为带 BOM 的两列缩进层级 CSV
+  截图已保存: test/artifacts/script-panel.png
+  ✓ pageScripts 已持久化到 chrome.storage.local
+  ✓ 刷新页面后小工具自动挂载（无需再打开面板/问模型）
+  ✓ 不匹配路径正则的页面不会注入小工具
+  ✓ propose_dom_edit 生成草案（未生效）
+  ✓ 应用 DOM 改动后 #title 文本已变
+  ✓ 撤销 DOM 改动后 #title 恢复
+  ✓ 应用 CSS 覆盖后计算样式生效（background-color 变红）
+  ✓ 撤销 CSS 覆盖后背景色恢复
+  ✓ 应用 JS 补丁后页面主世界变量生效（__PI_PATCH_TEST__=42）
+  ✓ 运行时 get_event_listeners(#submit-btn)：有 click 监听
+  ✓ 运行时 find_value_runtime：找到 window.__APP__.auth.token
+  ✓ 运行时 start_profile 返回调用树结构
+  ✓ 运行时 set_breakpoint 命中并暂停（handleClick）
+  ✓ 运行时 get_scope_vars 读到作用域变量
+  ✓ 运行时 get_call_stack 返回调用栈
+  ✓ resume_page 后页面恢复运行
+  ✓ 模型档案：storage 的 models/activeModelId 被加载，顶部下拉有 2 个可选模型
+  ✓ 界面只剩一个对话框：没有 .tab 页签（调用图/值追踪/改动卡片页签已移除）
+  ✓ 模型切换：selectModel 切换生效并持久化 activeModelId
+  ✓ Agent：向模型发送两轮请求（先工具调用、再带工具结果收敛；界面消息为 user+assistant）
+  ✓ Agent：请求带上了 25 个工具定义（含 propose_page_script / create_skill / read_skill）与 Bearer API Key
+  ✓ Agent：工具结果回填给模型（含 window.__APP__.auth.token）
+  ✓ Agent：最终回答显示在对话里且带工具轨迹
+  ✓ 图片输入：用户消息带图片，发给模型的是多模态内容（image_url，data:image/）
+  ✓ 图片输入：更早消息里的图片被省略，只保留最近一条用户消息的图片
+  ✓ 不支持图片的模型：不发送 image_url，消息里说明图片未发送
+  截图已保存: test/artifacts/sidepanel-chat.png
+  ✓ 内嵌抽屉：内容脚本收到 piToggleDrawer → 创建并展开抽屉
+  ✓ 停靠面板：贴在页面右侧全高（fixed、top/right/bottom 0、无圆角、默认宽 420px）、带收起按钮/拖拽分隔条/「页面洞察」竖条
+  ✓ 停靠面板：打开时页面让位（html margin-right=420px !important，页面内容宽度缩窄 420px）
+  ✓ 内嵌抽屉：iframe 指向 sidepanel.html?tabId=<当前标签页>&embed=1
+  ✓ 内嵌抽屉：iframe 真正加载出扩展页面（出现 sidepanel.html?…&embed=1 的 iframe target，未被站点拦截）
+  ✓ 内嵌抽屉：iframe 里的 sidepanel 加载并完成索引（status=ready，引擎绑定当前标签页）
+  截图已保存: test/artifacts/drawer-open.png
+  ✓ 停靠面板：拖拽分隔条调宽 420 → 520px（面板变宽、页面让位同步 520px），并记住宽度（chrome.storage.local.piDrawerWidth=520）
+  截图已保存: test/artifacts/drawer-open-resized.png
+  ✓ 停靠面板：点「› 收起」→ 面板收起、页面恢复全宽（margin-right 清空）、右侧「页面洞察」竖条按钮恢复
+  ✓ 停靠面板：点右侧竖条按钮 → 再次展开（同一个 iframe 不重复加载；记住的 520px 宽度和页面让位恢复）
+  ✓ 后台点击入口 onActionClick：走页面内停靠通道（via=drawer）→ 再点一次收起，页面恢复、只有 1 个宿主
+  ✓ 补注入 content.js 幂等：重复注入后再切抽屉仍正常展开（1 个宿主、1 个 iframe、沿用记住的 520px 宽度）
+  ✓ 补注入 content.js 后再切一次 → 正常收起，宿主仍只有 1 个，页面恢复
+  ✓ 兜底诊断：独立小窗模式显示后台记录的失败原因（内容脚本无响应 → 补注入失败）
+  ✓ 兜底诊断：点「知道了」→ 诊断条消失并清掉 storage.piDrawerDiag
+  ✓ 设置页渲染正常：列出模型档案（Mock 云 / 本地纯文本）与已安装小工具
+  ✓ 添加模型编辑器：默认本地 Ollama 地址、有“支持图片输入”勾选
+  ✓ 设置页技能库：列出已有技能（抓本页所有剧集 M3U8 / 演示站技能），可新建技能（编辑器含 4 个输入框 + 正文/脚本两个文本域）
+  ✓ 设置页新建技能：填表保存 → 写入 chrome.storage.local.skills（通用技能无 host、正文原样）
+  ✓ 设置页技能列表实时刷新：新技能出现在列表（通用 / 已启用）
+  截图已保存: test/artifacts/options.png
+  截图已保存: test/artifacts/options-skills.png
+  ✓ 引擎设置已加载
+
+冒烟测试结果：86 通过，0 失败

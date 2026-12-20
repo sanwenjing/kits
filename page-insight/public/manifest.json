@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "页面洞察 Page Insight",
+  "version": "0.1.0",
+  "description": "分析当前页面的 HTML / CSS / JS 调用关系与变量值；模型只做编排，证据本地产出",
+  "minimum_chrome_version": "114",
+  "permissions": ["sidePanel", "scripting", "storage", "debugger"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "打开页面洞察"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["sidepanel.html", "assets/sidepanel.js", "assets/sidepanel.css", "assets/analyzer.worker.js"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "page-insight",
+  "version": "0.1.0",
+  "private": true,
+  "description": "页面洞察：分析当前页 HTML/CSS/JS 的调用关系与变量值，模型只做编排，证据本地产出",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "test": "node build.mjs --test && node test/.bundle/run-tests.cjs",
+    "smoke": "node build.mjs && node test/smoke-test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "acorn": "^8.15.0",
+    "eslint-scope": "^8.4.0",
+    "preact": "^10.27.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.0",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.0"
+  }
+}
