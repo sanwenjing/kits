@@ -209,7 +209,7 @@ function ChatView() {
     void engine.send(`用「${name}」技能处理当前页面`);
   };
   const hints = [
-    '帮我给这个页面做个小工具',
+    '帮我看看这个页面用了哪些脚本',
     '这个页面加载时执行了哪些函数？',
     '页面里这个值存在哪个变量里：',
   ];
@@ -222,7 +222,7 @@ function ChatView() {
           <div class="welcome">
             <div class="welcome-hello">你好，我是页面洞察</div>
             <div class="welcome-title">说说你的想法，我来读页面、写小工具</div>
-            <div class="welcome-sub">例：“帮我找出规律写个脚本，页面上加个按钮，点一下就能把这一页要的内容整理出来”。回答会带 <code>文件:行号</code> 证据，点引用可跳到源码。</div>
+            <div class="welcome-sub">回答会带 <code>文件:行号</code> 证据，点引用可跳到源码。</div>
             <div class="hints">
               {hints.map((h) => (
                 <button class="hint-chip" onClick={() => setInput(h)}>

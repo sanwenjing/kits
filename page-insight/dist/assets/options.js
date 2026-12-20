@@ -1081,7 +1081,7 @@
               {
                 type: "text",
                 value: skillEditing.name,
-                placeholder: "\u4F8B\u5982 \u793A\u4F8B\u7AD9\u70B9-\u6293M3U8",
+                placeholder: "\u4F8B\u5982 \u793A\u4F8B\u7AD9\u70B9-\u9875\u9762\u52A9\u624B",
                 onInput: (e3) => updSkill({ name: e3.target.value })
               }
             )
@@ -1093,7 +1093,7 @@
               {
                 type: "text",
                 value: skillEditing.description,
-                placeholder: "\u4F8B\u5982 \u5728\u793A\u4F8B\u7AD9\u70B9\u5217\u8868\u9875\u60F3\u6293\u5168\u90E8\u5267\u96C6\u7684 M3U8 \u65F6\u4F7F\u7528",
+                placeholder: "\u4F8B\u5982 \u5728\u793A\u4F8B\u7AD9\u70B9\u5217\u8868\u9875\u6279\u91CF\u6574\u7406\u6761\u76EE\u65F6\u4F7F\u7528",
                 onInput: (e3) => updSkill({ description: e3.target.value })
               }
             )

@@ -68,10 +68,10 @@ const BASE_TOOLS = [
   fn('read_skill', '【读技能】读取技能库里某个技能的完整内容（正文 content + 附带脚本 code）。系统提示词只列技能目录（名字 + 一句话）；当你判断当前请求命中某个技能、或用户说“用 XX 技能”时，先调用它读取全文，再照着正文里的步骤做。', {
     name: { type: 'string', description: '技能名称（或 id；记不全时可只写一部分关键词）' },
   }, ['name']),
-  fn('propose_page_script', '【生成页面小工具脚本】给当前页面写一个“页面小工具”：安装后网页右下角出现一个按钮（文字为 button），用户以后点一下按钮，脚本就在页面里自己运行（并发 fetch 下层页面、解析 HTML），结果在面板里按「片名 → 线路 → 集」缩进树展示（可点单集复制、复制整条线路地址、复制全部缩进文本、导出 CSV）。适合“找出页面 URL 规律、写一段 JS 挂到页面上、一键抓取本页面所有下层的 m3u8”这类需求。本工具只生成脚本、不会自动安装：生成后会自动在当前页面试跑一次并做结构校验，把试跑结果（ok / counts / dramas 预览 / error / logs）返回给你；用户再点卡片上的【安装到页面】才生效。code 必须按「片名 → 线路 → 集」返回，写法见系统提示词里的“页面脚本契约”。', {
-    name: { type: 'string', description: '小工具名称，如“抓本页所有 M3U8”' },
+  fn('propose_page_script', '【生成页面小工具脚本】给当前页面写一个“页面小工具”：安装后网页右下角出现一个按钮（文字为 button），用户以后点一下按钮，脚本就在页面里自己运行（并发 fetch 下层页面、解析 HTML），结果在面板里按「片名 → 线路 → 集」缩进树展示（可点单集复制、复制整条线路地址、复制全部缩进文本、导出 CSV）。适合“找出页面 URL 规律、写一段 JS 挂到页面上、一键把下层页面的内容整理出来”这类需求。本工具只生成脚本、不会自动安装：生成后会自动在当前页面试跑一次并做结构校验，把试跑结果（ok / counts / dramas 预览 / error / logs）返回给你；用户再点卡片上的【安装到页面】才生效。code 必须按「片名 → 线路 → 集」返回，写法见系统提示词里的“页面脚本契约”。', {
+    name: { type: 'string', description: '小工具名称，如“本页条目整理”' },
     description: { type: 'string', description: '一句话说明它做什么' },
-    button: { type: 'string', description: '页面悬浮按钮的文字，短一点（≤8 个字），如“抓 M3U8”' },
+    button: { type: 'string', description: '页面悬浮按钮的文字，短一点（≤8 个字），如“整理本页”' },
     match_host: { type: 'string', description: '生效站点的主机名，如 www.example.com（子域名也会匹配）；留空则用当前页面的主机名' },
     match_path: { type: 'string', description: '可选：只在 pathname 匹配该正则的页面生效，如 ^/list/ ；留空 = 该站点所有页面都生效' },
     code: { type: 'string', description: '脚本 JS 源码：调用 piScript({ title, button, async run(ctx) { ... return [{ title: 片名, lines: [{ name: 线路名, episodes: [{ title: 集名, url: 单条地址 }] }] }] } })，ctx 能力见系统提示词' },

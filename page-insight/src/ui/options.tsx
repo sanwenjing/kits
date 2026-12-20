@@ -389,12 +389,12 @@ function Options() {
             <h3>{skillIsNew ? '新建技能' : '编辑技能'}</h3>
             <div class="opt-row">
               <label>技能名称</label>
-              <input type="text" value={skillEditing.name} placeholder="例如 示例站点-抓M3U8"
+              <input type="text" value={skillEditing.name} placeholder="例如 示例站点-页面助手"
                 onInput={(e) => updSkill({ name: (e.target as HTMLInputElement).value })} />
             </div>
             <div class="opt-row">
               <label>一句话说明（什么时候该用）</label>
-              <input type="text" value={skillEditing.description} placeholder="例如 在示例站点列表页想抓全部剧集的 M3U8 时使用"
+              <input type="text" value={skillEditing.description} placeholder="例如 在示例站点列表页批量整理条目时使用"
                 onInput={(e) => updSkill({ description: (e.target as HTMLInputElement).value })} />
             </div>
             <div class="opt-row">
